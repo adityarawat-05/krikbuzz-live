@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { prisma } from "./prismaService.js";
 import { ensureDemoMatch } from "./matchesService.js";
-import { generateBallCommentary, factualBallCommentary } from "./aiService.js";
+import { generateBallCommentaryWithSource, factualBallCommentary } from "./aiService.js";
 
 const DEMO_MATCH_ID = "demo";
 const DELIVERY_INTERVAL_MS = 3000;
@@ -171,22 +171,28 @@ export async function simulateOneDelivery() {
       isLegalDelivery: ballRecord.isLegalDelivery,
       eventType: ballRecord.eventType,
       commentary: ballRecord.commentary,
+      commentaryGenerated: ballRecord.commentaryGenerated,
       createdAt: ballRecord.createdAt.toISOString(),
     };
     return { delivery, matchInnings: match.currentInnings };
   }).then(async (result) => {
     ballSimulatorEvents.emit("ball", result.delivery);
-    void generateBallCommentary({
+    void generateBallCommentaryWithSource({
       ...result.delivery,
       extrasWides: result.delivery.extras.wides,
       extrasNoBalls: result.delivery.extras.noBalls,
-    }).then(async (commentary) => {
+    }).then(async ({ commentary, source }) => {
+      if (source !== "gemini") return;
       await prisma.ball.updateMany({
         where: { matchId: result.delivery.matchId, seq: result.delivery.seq, commentaryGenerated: false },
         data: { commentary, commentaryGenerated: true },
       });
-      ballSimulatorEvents.emit("commentary", { ...result.delivery, commentary });
-    }).catch((error) => console.error("AI commentary failed:", error));
+      ballSimulatorEvents.emit("commentary", {
+        ...result.delivery,
+        commentary,
+        commentaryGenerated: true,
+      });
+    }).catch(() => console.error("AI commentary could not be saved."));
     return result.delivery;
   });
 }
@@ -208,6 +214,7 @@ export async function getMatchBallsAfter(matchId, since = 0) {
     isLegalDelivery: ball.isLegalDelivery,
     eventType: ball.eventType,
     commentary: ball.commentary,
+    commentaryGenerated: ball.commentaryGenerated,
     createdAt: ball.createdAt.toISOString(),
   }));
 }

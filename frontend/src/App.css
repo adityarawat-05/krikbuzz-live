@@ -615,6 +615,15 @@
   line-height: 1.55;
 }
 
+.commentary-source {
+  display: inline-block;
+  margin-top: 4px;
+  color: #83907e;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.4px;
+}
+
 .latest-label {
   flex: 0 0 auto;
   padding-top: 3px;

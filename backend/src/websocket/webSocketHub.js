@@ -60,6 +60,17 @@ function broadcastBall(delivery) {
   }
 }
 
+function broadcastCommentary(delivery) {
+  const subscribers = subscribersByMatch.get(delivery.matchId);
+  if (!subscribers) return;
+  const message = JSON.stringify({ type: "commentary", data: delivery });
+  for (const subscriber of subscribers) {
+    if (subscriber.socket.readyState === WebSocket.OPEN) {
+      subscriber.socket.send(message);
+    }
+  }
+}
+
 export function broadcastChat(message) {
   const subscribers = subscribersByMatch.get(message.matchId);
   if (!subscribers) return;
@@ -123,6 +134,7 @@ function cleanUpHubResources() {
     heartbeatInterval = null;
   }
   ballSimulatorEvents.off("ball", broadcastBall);
+  ballSimulatorEvents.off("commentary", broadcastCommentary);
   subscribersByMatch.clear();
 }
 
@@ -133,6 +145,7 @@ export function attachWebSocketHub(server) {
   webSocketServer.on("error", (error) => console.error("WebSocket server error:", error));
   webSocketServer.on("close", cleanUpHubResources);
   ballSimulatorEvents.on("ball", broadcastBall);
+  ballSimulatorEvents.on("commentary", broadcastCommentary);
   heartbeatInterval = setInterval(() => {
     for (const socket of webSocketServer.clients) {
       if (socket.readyState !== WebSocket.OPEN) continue;

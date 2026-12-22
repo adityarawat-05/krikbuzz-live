@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import WebSocket from "ws";
 
-const base = "ws://localhost:5001/ws?matchId=demo";
+const apiBase = process.env.API_BASE_URL || "http://localhost:5001";
+const base = process.env.WS_BASE_URL || "ws://localhost:5001/ws?matchId=demo";
 
 function connect(since = 0) {
   return new Promise((resolve, reject) => {
@@ -51,7 +52,7 @@ function waitForBallAfter(socket, baseline, timeoutMs = 8000) {
 }
 
 test("50 simultaneous clients receive ordered ball fan-out", async () => {
-  const history = await fetch("http://localhost:5001/api/matches/demo/balls?since=0").then((response) => response.json());
+  const history = await fetch(`${apiBase}/api/matches/demo/balls?since=0`).then((response) => response.json());
   const baseline = history.balls.at(-1)?.seq ?? 0;
   const sockets = await Promise.all(
     Array.from({ length: 50 }, () => connect(baseline)),
@@ -68,6 +69,16 @@ test("50 simultaneous clients receive ordered ball fan-out", async () => {
   const sequences = deliveries.map(({ message }) => message.data.seq);
   assert.ok(sequences.every((sequence) => Number.isSafeInteger(sequence)));
   assert.ok(sequences.every((sequence) => sequence > baseline));
+  const liveDelivery = deliveries[0].message.data;
+  assert.equal(typeof liveDelivery.commentary, "string");
+  assert.equal(typeof liveDelivery.commentaryGenerated, "boolean");
+  const storedDelivery = await fetch(
+    `${apiBase}/api/matches/demo/balls?since=${liveDelivery.seq - 1}`,
+  ).then((response) => response.json());
+  const persistedLiveDelivery = storedDelivery.balls.find((ball) => ball.seq === liveDelivery.seq);
+  assert.ok(persistedLiveDelivery);
+  assert.equal(typeof persistedLiveDelivery.commentary, "string");
+  assert.equal(typeof persistedLiveDelivery.commentaryGenerated, "boolean");
   assert.ok(maxLatencyMs < 5000, `maximum measured latency was ${maxLatencyMs.toFixed(2)}ms`);
   for (const socket of sockets) socket.close();
 });

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const base = "http://localhost:5001";
+const base = process.env.API_BASE_URL || "http://localhost:5001";
 
 async function request(path, options = {}) {
   const response = await fetch(base + path, options);
@@ -139,21 +139,26 @@ test("chat moderation, rate limiting, and ask grounding contracts", async () => 
   });
   assert.equal(limited.response.status, 429);
 
+  const currentMatches = await request("/api/matches");
+  const currentMatch = currentMatches.body.matches.find((match) => match.id === "demo");
   const score = await request("/api/matches/demo/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question: "What is the current score?" }),
   });
   assert.equal(score.response.status, 200);
-  assert.match(score.body.answer, /verified database score|database does not/i);
+  assert.equal(
+    score.body.answer,
+    `The verified database score is ${currentMatch.homeScore}/${currentMatch.homeWickets} in ${currentMatch.homeOvers} overs.`,
+  );
 
-  const unknown = await request("/api/matches/demo/ask", {
+  const unsupported = await request("/api/matches/demo/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question: "What color are the players' boots?" }),
+    body: JSON.stringify({ question: "How many sixes were hit?" }),
   });
-  assert.equal(unknown.response.status, 200);
-  assert.ok(typeof unknown.body.answer === "string");
+  assert.equal(unsupported.response.status, 200);
+  assert.match(unsupported.body.answer, /database does not contain enough information/i);
 });
 
 test("prediction duplicate and late-lock contracts", async () => {

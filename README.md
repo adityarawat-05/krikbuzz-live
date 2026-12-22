@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-A real-time cricket match centre built with React, Vite, Express, PostgreSQL, Prisma, WebSockets, JWT, and optional Gemini AI.
+A real-time cricket match centre built with React, Vite, Express, PostgreSQL, Prisma, WebSockets, JWT, and Gemini AI integration with database-backed fallbacks.
 
 ## Stack
 
@@ -33,11 +33,16 @@ Backend port: `5001`. Frontend Vite port: `5173`.
 - `JWT_SECRET`: JWT signing secret
 - `PORT`: defaults to `5001`
 - `GEMINI_API_KEY`: optional Gemini API key. No AI provider call is attempted when omitted.
-- `GEMINI_MODEL`: optional Gemini model name; defaults to `gemini-1.5-flash`.
-- `GEMINI_TIMEOUT_MS`: optional Gemini request timeout; defaults to `4000` ms and is clamped to `500-15000` ms.
+- `GEMINI_MODEL`: optional Gemini model name; defaults to `gemini-3.8-flash`.
+- `GEMINI_TIMEOUT_MS`: optional Gemini request timeout; defaults to `12000` ms and is clamped to `500-30000` ms.
+- `GEMINI_RPM_LIMIT`: optional maximum number of queued Gemini requests per rolling minute; defaults to `4`.
 - `ADMIN_EMAIL` / `ADMIN_PASSWORD`: optional seeded admin account
 
 Never commit secrets.
+
+## Gemini free-tier and fallback behavior
+
+Gemini integration is implemented for ball commentary, chat moderation, and Ask the Match. Gemini free-tier quotas can be exhausted or rate-limited, so live AI responses are not guaranteed. The application handles missing credentials, quota errors, timeouts, and provider failures with factual delivery commentary, local chat moderation, and answers derived from stored match data. These fallback features work without a Gemini API key or paid Google Cloud billing; billing is not required to run the application.
 
 ## API
 
@@ -60,7 +65,7 @@ The WebSocket hub subscribes before fetching missed records from PostgreSQL. Dur
 
 ## AI grounding
 
-Ball commentary is produced asynchronously from persisted delivery fields with a factual fallback. Ask the Match retrieves match and delivery statistics from PostgreSQL before calling Gemini and returns the database facts directly for recognized score, wicket, overs, and venue questions.
+Ball records, scoreboard updates, and WebSocket delivery are persisted and sent independently of Gemini. Factual fallback commentary is generated from each stored delivery; the UI labels fallback commentary and receives an update if Gemini later returns commentary. Chat moderation uses a local safety filter when Gemini is unavailable or fails. Ask the Match retrieves score, overs, venue, wickets, and delivery facts from PostgreSQL and returns only a deterministic database-grounded answer; unsupported questions receive an explicit insufficient-data answer. Gemini requests for all three AI features share a prioritized request queue, and Ask the Match returns its verified database answer without waiting for Gemini.
 
 ## Scaling
 

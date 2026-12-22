@@ -112,7 +112,23 @@ function isBallMessage(message) {
     typeof ball.isLegalDelivery === 'boolean' &&
     typeof ball.eventType === 'string' &&
     typeof ball.commentary === 'string' &&
+    typeof ball.commentaryGenerated === 'boolean' &&
     typeof ball.createdAt === 'string'
+  )
+}
+
+function isCommentaryMessage(message) {
+  const delivery = message?.data
+
+  return (
+    message?.type === 'commentary' &&
+    delivery !== null &&
+    typeof delivery === 'object' &&
+    !Array.isArray(delivery) &&
+    delivery.matchId === 'demo' &&
+    Number.isSafeInteger(delivery.seq) &&
+    typeof delivery.commentary === 'string' &&
+    delivery.commentaryGenerated === true
   )
 }
 
@@ -324,6 +340,20 @@ function CommentaryPanel() {
       socket.onmessage = (event) => {
         try {
           const message = JSON.parse(event.data)
+          if (message?.type === 'commentary') {
+            if (!isCommentaryMessage(message)) {
+              console.error('Ignored an invalid commentary update from the WebSocket')
+              return
+            }
+            setDeliveries((currentDeliveries) =>
+              currentDeliveries.map((delivery) =>
+                delivery.seq === message.data.seq
+                  ? { ...delivery, commentary: message.data.commentary, commentaryGenerated: true }
+                  : delivery,
+              ),
+            )
+            return
+          }
           if (message?.type !== 'ball') {
             return
           }
@@ -411,7 +441,12 @@ function CommentaryPanel() {
                 {getDeliveryResult(delivery)}
               </span>
               <div className="delivery-copy">
-                <p>{delivery.commentary}</p>
+                <div>
+                  <p>{delivery.commentary}</p>
+                  <span className="commentary-source">
+                    {delivery.commentaryGenerated ? 'AI COMMENTARY' : 'FACTUAL FALLBACK'}
+                  </span>
+                </div>
                 {index === 0 && <span className="latest-label">LATEST</span>}
               </div>
             </article>
@@ -666,7 +701,9 @@ function AskMatch() {
       if (!response.ok) throw new Error(data.message || 'Could not answer question')
       setAnswer(data.answer)
     } catch (error) {
-      setAnswer(error.message)
+      setAnswer(error.message === 'Failed to fetch'
+        ? 'Ask the Match is temporarily unavailable. Check your connection and try again.'
+        : error.message)
     } finally {
       setBusy(false)
     }
