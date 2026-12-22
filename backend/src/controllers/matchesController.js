@@ -117,6 +117,26 @@ export async function postChat(request, response) {
   return response.status(201).json({ success: true, message: payload });
 }
 
+export async function getChat(request, response) {
+  const match = await getDemoMatchById(request.params.id);
+  if (!match) return response.status(404).json({ success: false, message: "Match not found" });
+  const messages = await prisma.chatMessage.findMany({
+    where: { matchId: match.id },
+    include: { user: { select: { id: true, name: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 30,
+  });
+  return response.json({
+    messages: messages.reverse().map((message) => ({
+      id: message.id,
+      matchId: message.matchId,
+      text: message.text,
+      createdAt: message.createdAt.toISOString(),
+      user: message.user,
+    })),
+  });
+}
+
 export async function askMatch(request, response) {
   const match = await getDemoMatchById(request.params.id);
   if (!match) return response.status(404).json({ success: false, message: "Match not found" });
@@ -141,12 +161,39 @@ export async function askMatch(request, response) {
     storedDeliveryCount: balls.length,
     storedRunSum: verifiedRuns,
     storedWicketSum: verifiedWickets,
+    recentDeliveries: balls.slice(-10).map((ball) => ({
+      seq: ball.seq,
+      innings: ball.innings,
+      over: ball.over,
+      ball: ball.ball,
+      runs: ball.runs,
+      wickets: ball.wickets,
+      extras: { wides: ball.extrasWides, noBalls: ball.extrasNoBalls },
+      eventType: ball.eventType,
+      isLegalDelivery: ball.isLegalDelivery,
+    })),
   };
 
   let verifiedAnswer = null;
   const question = parsed.data.question.toLowerCase();
-  if (/\b(score|runs?|how many runs)\b/.test(question)) {
+  if (/\b(run rate|current rate)\b/.test(question)) {
+    const overs = match.homeOvers;
+    const [completed, ballsInOver = "0"] = overs.split(".");
+    const oversPlayed = Number(completed) + Number(ballsInOver) / 6;
+    if (oversPlayed > 0) {
+      verifiedAnswer = `The verified database run rate is ${(match.homeScore / oversPlayed).toFixed(2)} runs per over.`;
+    } else {
+      verifiedAnswer = "The database does not contain enough overs data to calculate a run rate.";
+    }
+  } else if (/\b(score|runs?|how many runs)\b/.test(question)) {
     verifiedAnswer = `The verified database score is ${match.homeScore}/${match.homeWickets} in ${match.homeOvers} overs.`;
+  } else if (/\b(previous|last|recent)\b.*\b(ball|delivery|deliveries)\b/.test(question) || /\blast (ball|delivery)\b/.test(question)) {
+    if (balls.length === 0) {
+      verifiedAnswer = "The database does not contain enough delivery data to answer that question.";
+    } else {
+      const previous = balls[balls.length - 1];
+      verifiedAnswer = `The latest stored delivery is over ${previous.over}.${previous.ball}: ${previous.eventType}, ${previous.runs} run${previous.runs === 1 ? "" : "s"}, and ${previous.wickets} wicket${previous.wickets === 1 ? "" : "s"}.`;
+    }
   } else if (/\bwicket(s)?\b/.test(question)) {
     verifiedAnswer = `The verified database record shows ${match.homeWickets} wicket${match.homeWickets === 1 ? "" : "s"} in the current innings.`;
   } else if (/\bover(s)?\b/.test(question)) {

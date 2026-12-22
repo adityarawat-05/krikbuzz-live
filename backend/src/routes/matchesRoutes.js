@@ -3,6 +3,7 @@ import {
   getMatchBalls,
   getMatches,
   askMatch,
+  getChat,
   getLeaderboard,
   postChat,
   simulateMatch,
@@ -17,6 +18,7 @@ router.get("/", getMatches);
 router.post("/:id/predictions", authenticate, submitPrediction);
 router.get("/:id/leaderboard", getLeaderboard);
 router.post("/:id/chat", authenticate, postChat);
+router.get("/:id/chat", getChat);
 router.post("/:id/ask", askMatch);
 router.post("/:id/simulate", authenticate, requireAdmin, simulateMatch);
 

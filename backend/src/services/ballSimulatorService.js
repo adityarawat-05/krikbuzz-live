@@ -22,6 +22,23 @@ const outcomes = [
 let simulatorInterval = null;
 export const ballSimulatorEvents = new EventEmitter();
 
+export function getPredictionBucket(runs) {
+  if (!Number.isInteger(runs) || runs < 0) {
+    throw new Error("Runs must be a non-negative integer");
+  }
+  return runs <= 5 ? "0-5" : runs <= 10 ? "6-10" : "11+";
+}
+
+export function getPredictionPoints(predictionBucket, actualBucket) {
+  if (predictionBucket === actualBucket) return 10;
+  if (
+    (predictionBucket === "0-5" && actualBucket === "6-10") ||
+    (predictionBucket === "6-10" && (actualBucket === "0-5" || actualBucket === "11+")) ||
+    (predictionBucket === "11+" && actualBucket === "6-10")
+  ) return 3;
+  return 0;
+}
+
 function chooseOutcome() {
   const value = Math.random();
   let total = 0;
@@ -39,27 +56,21 @@ function parseOvers(value) {
   return { completed: Number(completed), balls: Number(balls) };
 }
 
-async function scoreFinishedOver(matchId, innings, over) {
-  const balls = await prisma.ball.findMany({
+async function scoreFinishedOver(tx, matchId, innings, over) {
+  const balls = await tx.ball.findMany({
     where: { matchId, innings, over },
   });
   const runs = balls.reduce(
     (total, ball) => total + ball.runs + ball.extrasWides + ball.extrasNoBalls,
     0,
   );
-  const bucket = runs <= 5 ? "0-5" : runs <= 10 ? "6-10" : "11+";
-  const predictions = await prisma.prediction.findMany({
+  const bucket = getPredictionBucket(runs);
+  const predictions = await tx.prediction.findMany({
     where: { matchId, innings, over, scored: false },
   });
   for (const prediction of predictions) {
-    let points = 0;
-    if (prediction.bucket === bucket) points = 10;
-    else if (
-      (prediction.bucket === "0-5" && bucket === "6-10") ||
-      (prediction.bucket === "6-10" && (bucket === "0-5" || bucket === "11+")) ||
-      (prediction.bucket === "11+" && bucket === "6-10")
-    ) points = 3;
-    await prisma.prediction.update({
+    const points = getPredictionPoints(prediction.bucket, bucket);
+    await tx.prediction.update({
       where: { id: prediction.id },
       data: { points, scored: true },
     });
@@ -73,11 +84,11 @@ export async function simulateOneDelivery() {
     let match = await tx.match.findUnique({ where: { id: DEMO_MATCH_ID } });
     if (!match) throw new Error("Demo match not found");
 
-    const existingBalls = await tx.ball.count({ where: { matchId: DEMO_MATCH_ID } });
     const overs = parseOvers(match.homeOvers);
     let legalDeliveries = overs.completed * 6 + overs.balls;
 
     if (match.status === "completed" || legalDeliveries >= MAX_LEGAL_DELIVERIES) {
+      const nextInnings = match.currentInnings >= 2 ? 1 : match.currentInnings + 1;
       match = await tx.match.update({
         where: { id: DEMO_MATCH_ID },
         data: {
@@ -85,14 +96,14 @@ export async function simulateOneDelivery() {
           homeScore: 0,
           homeWickets: 0,
           homeOvers: "0.0",
-          currentInnings: match.currentInnings + 1,
+          currentInnings: nextInnings,
         },
       });
       legalDeliveries = 0;
     }
 
     const outcome = chooseOutcome();
-    const over = Math.floor(legalDeliveries / 6);
+    const over = Math.floor(legalDeliveries / 6) + 1;
     const ball = (legalDeliveries % 6) + 1;
     const latest = await tx.ball.aggregate({
       where: { matchId: DEMO_MATCH_ID },
@@ -142,7 +153,7 @@ export async function simulateOneDelivery() {
     });
 
     if (outcome.isLegalDelivery && nextBalls === 0) {
-      await scoreFinishedOver(DEMO_MATCH_ID, match.currentInnings, over);
+      await scoreFinishedOver(tx, DEMO_MATCH_ID, match.currentInnings, over);
     }
 
     const delivery = {

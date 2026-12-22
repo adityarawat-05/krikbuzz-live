@@ -1,5 +1,32 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
+const DEFAULT_AI_TIMEOUT_MS = 4000;
+
+function getAiTimeoutMs() {
+  const configured = Number(process.env.GEMINI_TIMEOUT_MS);
+  if (!Number.isFinite(configured) || configured < 500) return DEFAULT_AI_TIMEOUT_MS;
+  return Math.min(configured, 15_000);
+}
+
+async function withAiTimeout(operation) {
+  let timer;
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Gemini request timed out")), getAiTimeoutMs());
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function logAiFallback(feature, error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  console.error(`Gemini ${feature} fallback used: ${detail}`);
+}
+
 function getModel() {
   if (!process.env.GEMINI_API_KEY) return null;
   const client = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
@@ -22,7 +49,7 @@ export async function generateBallCommentary(ball) {
   const model = getModel();
   if (!model) return factualBallCommentary(ball);
   try {
-    const result = await model.generateContent(
+    const result = await withAiTimeout(() => model.generateContent(
       `Write one factual cricket commentary sentence from only this data: ${JSON.stringify({
         runs: ball.runs,
         wickets: ball.wickets,
@@ -30,30 +57,36 @@ export async function generateBallCommentary(ball) {
         isLegalDelivery: ball.isLegalDelivery,
         eventType: ball.eventType,
       })}. Do not invent players, teams, scores, or statistics.`,
-    );
+    ));
     const text = result.response.text().trim();
     return text || factualBallCommentary(ball);
-  } catch {
+  } catch (error) {
+    logAiFallback("ball commentary", error);
     return factualBallCommentary(ball);
   }
 }
 
 export async function moderateChat(text) {
-  const blocked = /\b(abuse|idiot|hate|kill|stupid|terrorist)\b/i;
-  if (blocked.test(text)) return { approved: false, reason: "Rejected by moderation" };
-
   const model = getModel();
-  if (!model) return { approved: true };
+  const blockedByLocalSafetyFilter = /\b(abuse|idiot|hate|kill|stupid|terrorist)\b/i.test(text);
+  if (!model) {
+    return blockedByLocalSafetyFilter
+      ? { approved: false, reason: "Rejected by local moderation fallback" }
+      : { approved: true };
+  }
   try {
-    const result = await model.generateContent(
-      `Moderate this fan chat. Return only "APPROVE" or "BLOCK". Block threats, hate, harassment, sexual abuse, or spam: ${JSON.stringify(text)}`,
-    );
+    const result = await withAiTimeout(() => model.generateContent(
+      `Moderate this fan chat message. Return exactly "APPROVE" or "BLOCK". Block threats, hate, harassment, sexual abuse, impersonation of an official account, or spam. Message: ${JSON.stringify(text)}`,
+    ));
     const decision = result.response.text().trim().toUpperCase();
     return decision.startsWith("BLOCK")
       ? { approved: false, reason: "Rejected by moderation" }
       : { approved: true };
-  } catch {
-    return { approved: true };
+  } catch (error) {
+    logAiFallback("chat moderation", error);
+    return blockedByLocalSafetyFilter
+      ? { approved: false, reason: "Rejected by local moderation fallback" }
+      : { approved: true };
   }
 }
 
@@ -63,10 +96,12 @@ export async function answerGroundedQuestion(question, context) {
     return context.answer || "The database does not contain enough information to answer that question.";
   }
   try {
-    const prompt = `Use only the verified database facts below. Never invent statistics or names. If the facts do not answer the question, explicitly say the database does not contain that information.\nFacts: ${JSON.stringify(context)}\nQuestion: ${question}`;
-    const result = await model.generateContent(prompt);
-    return result.response.text().trim();
-  } catch {
+    const prompt = `Answer only from the verified database facts for match "${context.matchId}". Never invent statistics, player names, teams, or match events. Refuse questions about another match or unsupported facts. If the facts do not answer the question, say the database does not contain that information.\nFacts: ${JSON.stringify(context)}\nQuestion: ${question}`;
+    const result = await withAiTimeout(() => model.generateContent(prompt));
+    const answer = result.response.text().trim();
+    return answer || "The database does not contain enough information to answer that question.";
+  } catch (error) {
+    logAiFallback("Ask the Match", error);
     return context.answer || "The database does not contain enough information to answer that question.";
   }
 }

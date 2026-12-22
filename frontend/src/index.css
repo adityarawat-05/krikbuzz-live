@@ -44,6 +44,13 @@ button:disabled {
   cursor: not-allowed;
 }
 
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+
 ::selection {
   background: rgba(184, 255, 57, 0.27);
   color: var(--white);

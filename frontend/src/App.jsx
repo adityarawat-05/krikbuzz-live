@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  leaderboard,
-  predictionOver,
   predictions,
-  sampleOnlineFans,
-  sampleChat,
 } from './data/sampleMatch.js'
 import './App.css'
 
@@ -48,7 +44,7 @@ function Header({ apiStatus, user, onOpenAuth, onLogout }) {
         <span className="status-indicator" />
         <span>Match centre</span>
         {user ? (
-          <button className="profile-avatar auth-user-button" type="button" onClick={onLogout} title="Log out">
+          <button className="profile-avatar auth-user-button" type="button" onClick={onLogout} aria-label="Log out" title="Log out">
             {user.name.slice(0, 1).toUpperCase()}
           </button>
         ) : (
@@ -156,6 +152,17 @@ function AuthPanel({ open, onClose, onAuthenticated }) {
   const [form, setForm] = useState({ name: '', email: '', password: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const closeButtonRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return undefined
+    closeButtonRef.current?.focus()
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [open, onClose])
 
   if (!open) return null
 
@@ -188,7 +195,7 @@ function AuthPanel({ open, onClose, onAuthenticated }) {
   return (
     <div className="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <form className="card auth-panel" onSubmit={submit}>
-        <button className="auth-close" type="button" onClick={onClose} aria-label="Close">×</button>
+        <button ref={closeButtonRef} className="auth-close" type="button" onClick={onClose} aria-label="Close authentication dialog">×</button>
         <p className="eyebrow">KRIKBUZZ LIVE ACCOUNT</p>
         <h2 id="auth-title">{mode === 'login' ? 'Welcome back' : 'Join the fan zone'}</h2>
         {mode === 'signup' && (
@@ -317,6 +324,9 @@ function CommentaryPanel() {
       socket.onmessage = (event) => {
         try {
           const message = JSON.parse(event.data)
+          if (message?.type !== 'ball') {
+            return
+          }
           if (!isBallMessage(message)) {
             console.error('Ignored an invalid ball message from the WebSocket')
             return
@@ -408,9 +418,9 @@ function CommentaryPanel() {
           ))
         )}
       </div>
-      <button className="text-action" type="button" disabled>
-        Full commentary <span aria-hidden="true">↗</span>
-      </button>
+      {deliveries.length > 0 && (
+        <p className="text-action" aria-label="Commentary history limit">Latest 10 deliveries</p>
+      )}
     </section>
   )
 }
@@ -459,7 +469,9 @@ function PredictionCard({ user, onOpenAuth, match }) {
       </div>
       <p className="eyebrow">YOUR CALL</p>
       <h2 id="prediction-title">How many runs<br />in the next over?</h2>
-      <p className="prediction-context">Over {predictionOver} · India batting</p>
+      <p className="prediction-context">
+        Over {match ? Number(String(match.homeOvers).split('.')[0]) + 1 : '—'} · {match?.homeTeam || 'India'} batting
+      </p>
       <div className="prediction-options" role="group" aria-label="Choose runs in the next over">
         {predictions.map((option) => (
           <button
@@ -486,15 +498,21 @@ function Leaderboard() {
   const [status, setStatus] = useState('loading')
   useEffect(() => {
     let active = true
-    fetch(`${API_BASE}/api/matches/demo/leaderboard`)
-      .then((response) => response.json())
-      .then((data) => {
+    async function loadLeaderboard() {
+      try {
+        const response = await fetch(`${API_BASE}/api/matches/demo/leaderboard`)
+        if (!response.ok) throw new Error(`Leaderboard request failed with status ${response.status}`)
+        const data = await response.json()
         if (!active) return
         setRows(data.leaderboard || [])
         setStatus('success')
-      })
-      .catch(() => { if (active) setStatus('error') })
-    return () => { active = false }
+      } catch {
+        if (active) setStatus('error')
+      }
+    }
+    loadLeaderboard()
+    const refreshTimer = window.setInterval(loadLeaderboard, 3000)
+    return () => { active = false; window.clearInterval(refreshTimer) }
   }, [])
   return (
     <section className="card leaderboard-card" id="leaderboard" aria-labelledby="leaderboard-title">
@@ -525,17 +543,56 @@ function FanChat({ user, onOpenAuth }) {
   const [messages, setMessages] = useState([])
   const [text, setText] = useState('')
   const [status, setStatus] = useState('')
+  const [connectionStatus, setConnectionStatus] = useState('connecting')
   useEffect(() => {
-    const socket = new WebSocket('ws://localhost:5001/ws?matchId=demo&since=0')
-    socket.onmessage = (event) => {
+    let active = true
+    let socket = null
+    let reconnectTimer = null
+
+    async function loadHistory() {
       try {
-        const message = JSON.parse(event.data)
-        if (message.type === 'chat') {
-          setMessages((current) => [message.data, ...current].slice(0, 30))
-        }
-      } catch {}
+        const response = await fetch(`${API_BASE}/api/matches/demo/chat`)
+        if (!response.ok) throw new Error('Chat history could not be loaded')
+        const data = await response.json()
+        if (active) setMessages(data.messages || [])
+      } catch (error) {
+        if (active) setStatus(error.message)
+      }
     }
-    return () => socket.close()
+
+    function connect() {
+      if (!active) return
+      setConnectionStatus('connecting')
+      socket = new WebSocket('ws://localhost:5001/ws?matchId=demo&since=0')
+      socket.onopen = () => { if (active) setConnectionStatus('live') }
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data)
+          if (message.type === 'chat') {
+            setMessages((current) => {
+              if (current.some((item) => item.id === message.data.id)) return current
+              return [...current, message.data].slice(-30)
+            })
+          }
+        } catch (error) {
+          console.error('Could not read a fan chat event:', error)
+        }
+      }
+      socket.onerror = () => { if (active) setConnectionStatus('disconnected') }
+      socket.onclose = () => {
+        if (!active) return
+        setConnectionStatus('reconnecting')
+        reconnectTimer = window.setTimeout(connect, 3000)
+      }
+    }
+
+    loadHistory()
+    connect()
+    return () => {
+      active = false
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'Fan chat unmounted')
+    }
   }, [])
   async function submit(event) {
     event.preventDefault()
@@ -563,7 +620,11 @@ function FanChat({ user, onOpenAuth }) {
         eyebrow="THE STANDS ARE TALKING"
         title="Fan chat"
         titleId="chat-title"
-        action={<span className="online-count"><span /> {sampleOnlineFans} here</span>}
+        action={
+          <span className={`online-count chat-status-${connectionStatus}`} role="status" aria-live="polite">
+          <span /> {connectionStatus === 'live' ? 'Live' : connectionStatus === 'reconnecting' ? 'Reconnecting' : connectionStatus === 'disconnected' ? 'Disconnected' : 'Connecting'}
+          </span>
+        }
       />
       <div className="chat-messages">
         {messages.length === 0 && <p className="preview-note">No new chat messages yet.</p>}

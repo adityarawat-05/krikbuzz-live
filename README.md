@@ -32,8 +32,9 @@ Backend port: `5001`. Frontend Vite port: `5173`.
 - `DATABASE_URL`: PostgreSQL connection string
 - `JWT_SECRET`: JWT signing secret
 - `PORT`: defaults to `5001`
-- `GEMINI_API_KEY`: optional Gemini API key
-- `GEMINI_MODEL`: optional model name
+- `GEMINI_API_KEY`: optional Gemini API key. No AI provider call is attempted when omitted.
+- `GEMINI_MODEL`: optional Gemini model name; defaults to `gemini-1.5-flash`.
+- `GEMINI_TIMEOUT_MS`: optional Gemini request timeout; defaults to `4000` ms and is clamped to `500-15000` ms.
 - `ADMIN_EMAIL` / `ADMIN_PASSWORD`: optional seeded admin account
 
 Never commit secrets.

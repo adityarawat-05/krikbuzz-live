@@ -1045,6 +1045,19 @@
   height: 5px;
 }
 
+.chat-status-reconnecting,
+.chat-status-connecting,
+.chat-status-disconnected {
+  color: #ffb18a;
+}
+
+.chat-status-reconnecting > span,
+.chat-status-connecting > span,
+.chat-status-disconnected > span {
+  background: #ffb18a;
+  box-shadow: none;
+}
+
 .chat-messages {
   display: grid;
   gap: 12px;
