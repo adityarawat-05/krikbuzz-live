@@ -1,218 +1,215 @@
 import { EventEmitter } from "node:events";
-import { getDemoMatchById } from "./matchesService.js";
+import { prisma } from "./prismaService.js";
+import { ensureDemoMatch } from "./matchesService.js";
+import { generateBallCommentary, factualBallCommentary } from "./aiService.js";
 
 const DEMO_MATCH_ID = "demo";
 const DELIVERY_INTERVAL_MS = 3000;
 const MAX_LEGAL_DELIVERIES = 120;
 
 const outcomes = [
-  {
-    probability: 0.28,
-    eventType: "dot",
-    runs: 0,
-    wickets: 0,
-    extras: { wides: 0, noBalls: 0 },
-    isLegalDelivery: true,
-    commentary: "No run. The batter defends the delivery.",
-  },
-  {
-    probability: 0.31,
-    eventType: "single",
-    runs: 1,
-    wickets: 0,
-    extras: { wides: 0, noBalls: 0 },
-    isLegalDelivery: true,
-    commentary: "A quick single taken.",
-  },
-  {
-    probability: 0.12,
-    eventType: "two",
-    runs: 2,
-    wickets: 0,
-    extras: { wides: 0, noBalls: 0 },
-    isLegalDelivery: true,
-    commentary: "They come back for two runs.",
-  },
-  {
-    probability: 0.02,
-    eventType: "three",
-    runs: 3,
-    wickets: 0,
-    extras: { wides: 0, noBalls: 0 },
-    isLegalDelivery: true,
-    commentary: "Excellent running between the wickets for three.",
-  },
-  {
-    probability: 0.12,
-    eventType: "four",
-    runs: 4,
-    wickets: 0,
-    extras: { wides: 0, noBalls: 0 },
-    isLegalDelivery: true,
-    commentary: "Four runs! Driven away to the boundary.",
-  },
-  {
-    probability: 0.06,
-    eventType: "six",
-    runs: 6,
-    wickets: 0,
-    extras: { wides: 0, noBalls: 0 },
-    isLegalDelivery: true,
-    commentary: "Six! The ball sails over the boundary.",
-  },
-  {
-    probability: 0.05,
-    eventType: "wicket",
-    runs: 0,
-    wickets: 1,
-    extras: { wides: 0, noBalls: 0 },
-    isLegalDelivery: true,
-    commentary: "Wicket! The batter is dismissed.",
-  },
-  {
-    probability: 0.03,
-    eventType: "wide",
-    runs: 0,
-    wickets: 0,
-    extras: { wides: 1, noBalls: 0 },
-    isLegalDelivery: false,
-    commentary: "Wide ball. One extra run and the delivery does not count.",
-  },
-  {
-    probability: 0.01,
-    eventType: "no-ball",
-    runs: 0,
-    wickets: 0,
-    extras: { wides: 0, noBalls: 1 },
-    isLegalDelivery: false,
-    commentary: "No-ball. One extra run and the delivery does not count.",
-  },
+  [0.28, "dot", 0, 0, 0, 0, true],
+  [0.31, "single", 1, 0, 0, 0, true],
+  [0.12, "two", 2, 0, 0, 0, true],
+  [0.02, "three", 3, 0, 0, 0, true],
+  [0.12, "four", 4, 0, 0, 0, true],
+  [0.06, "six", 6, 0, 0, 0, true],
+  [0.05, "wicket", 0, 1, 0, 0, true],
+  [0.03, "wide", 0, 0, 1, 0, false],
+  [0.01, "no-ball", 0, 0, 0, 1, false],
 ];
 
 let simulatorInterval = null;
-let legalDeliveries = null;
-let nextSequence = 1;
-const ballHistory = [];
 export const ballSimulatorEvents = new EventEmitter();
 
-function getLegalDeliveryCount(overs) {
-  const [completedOversText, ballsText = "0"] = overs.split(".");
-  const completedOvers = Number(completedOversText);
-  const ballsInCurrentOver = Number(ballsText);
-
-  if (
-    !Number.isInteger(completedOvers) ||
-    !Number.isInteger(ballsInCurrentOver) ||
-    ballsInCurrentOver < 0 ||
-    ballsInCurrentOver > 5
-  ) {
-    throw new Error(`Invalid overs value for the demo match: ${overs}`);
-  }
-
-  return completedOvers * 6 + ballsInCurrentOver;
-}
-
 function chooseOutcome() {
-  const randomValue = Math.random();
-  let accumulatedProbability = 0;
-
-  for (const outcome of outcomes) {
-    accumulatedProbability += outcome.probability;
-    if (randomValue < accumulatedProbability) {
-      return {
-        eventType: outcome.eventType,
-        runs: outcome.runs,
-        wickets: outcome.wickets,
-        extras: { ...outcome.extras },
-        isLegalDelivery: outcome.isLegalDelivery,
-        commentary: outcome.commentary,
-      };
+  const value = Math.random();
+  let total = 0;
+  for (const [probability, eventType, runs, wickets, wides, noBalls, isLegalDelivery] of outcomes) {
+    total += probability;
+    if (value < total) {
+      return { eventType, runs, wickets, extrasWides: wides, extrasNoBalls: noBalls, isLegalDelivery };
     }
   }
-
-  throw new Error("Could not choose a delivery outcome");
+  return { eventType: "dot", runs: 0, wickets: 0, extrasWides: 0, extrasNoBalls: 0, isLegalDelivery: true };
 }
 
-function updateOvers(match) {
-  const completedOvers = Math.floor(legalDeliveries / 6);
-  const ballsInCurrentOver = legalDeliveries % 6;
-  match.homeOvers = `${completedOvers}.${ballsInCurrentOver}`;
+function parseOvers(value) {
+  const [completed = "0", balls = "0"] = String(value).split(".");
+  return { completed: Number(completed), balls: Number(balls) };
 }
 
-function simulateDelivery() {
-  const match = getDemoMatchById(DEMO_MATCH_ID);
-  if (!match || match.status !== "live") {
-    stopBallSimulator();
-    return;
+async function scoreFinishedOver(matchId, innings, over) {
+  const balls = await prisma.ball.findMany({
+    where: { matchId, innings, over },
+  });
+  const runs = balls.reduce(
+    (total, ball) => total + ball.runs + ball.extrasWides + ball.extrasNoBalls,
+    0,
+  );
+  const bucket = runs <= 5 ? "0-5" : runs <= 10 ? "6-10" : "11+";
+  const predictions = await prisma.prediction.findMany({
+    where: { matchId, innings, over, scored: false },
+  });
+  for (const prediction of predictions) {
+    let points = 0;
+    if (prediction.bucket === bucket) points = 10;
+    else if (
+      (prediction.bucket === "0-5" && bucket === "6-10") ||
+      (prediction.bucket === "6-10" && (bucket === "0-5" || bucket === "11+")) ||
+      (prediction.bucket === "11+" && bucket === "6-10")
+    ) points = 3;
+    await prisma.prediction.update({
+      where: { id: prediction.id },
+      data: { points, scored: true },
+    });
   }
+}
 
-  // Match overs use score notation: after 17.2, the next delivery is over 17, ball 3.
-  const over = Math.floor(legalDeliveries / 6);
-  const ball = (legalDeliveries % 6) + 1;
-  const outcome = chooseOutcome();
-  const delivery = {
-    matchId: match.id,
-    seq: nextSequence,
-    innings: match.currentInnings,
-    over,
-    ball,
-    runs: outcome.runs,
-    wickets: outcome.wickets,
-    extras: outcome.extras,
-    isLegalDelivery: outcome.isLegalDelivery,
-    eventType: outcome.eventType,
-    commentary: outcome.commentary,
-    createdAt: new Date().toISOString(),
-  };
+export async function simulateOneDelivery() {
+  await ensureDemoMatch();
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", DEMO_MATCH_ID);
+    let match = await tx.match.findUnique({ where: { id: DEMO_MATCH_ID } });
+    if (!match) throw new Error("Demo match not found");
 
-  nextSequence += 1;
-  ballHistory.push(delivery);
+    const existingBalls = await tx.ball.count({ where: { matchId: DEMO_MATCH_ID } });
+    const overs = parseOvers(match.homeOvers);
+    let legalDeliveries = overs.completed * 6 + overs.balls;
 
-  match.homeScore += delivery.runs + delivery.extras.wides + delivery.extras.noBalls;
-  match.homeWickets += delivery.wickets;
+    if (match.status === "completed" || legalDeliveries >= MAX_LEGAL_DELIVERIES) {
+      match = await tx.match.update({
+        where: { id: DEMO_MATCH_ID },
+        data: {
+          status: "live",
+          homeScore: 0,
+          homeWickets: 0,
+          homeOvers: "0.0",
+          currentInnings: match.currentInnings + 1,
+        },
+      });
+      legalDeliveries = 0;
+    }
 
-  if (delivery.isLegalDelivery) {
-    legalDeliveries += 1;
-    updateOvers(match);
-  }
+    const outcome = chooseOutcome();
+    const over = Math.floor(legalDeliveries / 6);
+    const ball = (legalDeliveries % 6) + 1;
+    const latest = await tx.ball.aggregate({
+      where: { matchId: DEMO_MATCH_ID },
+      _max: { seq: true },
+    });
+    const seq = (latest._max.seq ?? 0) + 1;
+    const runsAdded = outcome.runs + outcome.extrasWides + outcome.extrasNoBalls;
+    const nextLegalDeliveries = legalDeliveries + (outcome.isLegalDelivery ? 1 : 0);
+    const nextCompletedOvers = Math.floor(nextLegalDeliveries / 6);
+    const nextBalls = nextLegalDeliveries % 6;
 
-  const targetReached = match.homeScore > match.awayScore;
-  const inningsEnded =
-    match.homeWickets >= 10 || legalDeliveries >= MAX_LEGAL_DELIVERIES;
+    const ballRecord = await tx.ball.create({
+      data: {
+        matchId: DEMO_MATCH_ID,
+        seq,
+        innings: match.currentInnings,
+        over,
+        ball,
+        runs: outcome.runs,
+        wickets: outcome.wickets,
+        extrasWides: outcome.extrasWides,
+        extrasNoBalls: outcome.extrasNoBalls,
+        isLegalDelivery: outcome.isLegalDelivery,
+        eventType: outcome.eventType,
+        commentary: factualBallCommentary({
+          ...outcome,
+          extrasWides: outcome.extrasWides,
+          extrasNoBalls: outcome.extrasNoBalls,
+        }),
+      },
+    });
 
-  if (targetReached || inningsEnded) {
-    match.status = "completed";
-    stopBallSimulator();
-  }
+    const totalWickets = match.homeWickets + outcome.wickets;
+    await tx.match.update({
+      where: { id: DEMO_MATCH_ID },
+      data: {
+        homeScore: match.homeScore + runsAdded,
+        homeWickets: totalWickets,
+        homeOvers: `${nextCompletedOvers}.${nextBalls}`,
+        status:
+          totalWickets >= 10 ||
+          nextLegalDeliveries >= MAX_LEGAL_DELIVERIES ||
+          match.homeScore + runsAdded > match.awayScore
+            ? "completed"
+            : "live",
+      },
+    });
 
-  ballSimulatorEvents.emit("ball", delivery);
+    if (outcome.isLegalDelivery && nextBalls === 0) {
+      await scoreFinishedOver(DEMO_MATCH_ID, match.currentInnings, over);
+    }
+
+    const delivery = {
+      matchId: ballRecord.matchId,
+      seq: ballRecord.seq,
+      innings: ballRecord.innings,
+      over: ballRecord.over,
+      ball: ballRecord.ball,
+      runs: ballRecord.runs,
+      wickets: ballRecord.wickets,
+      extras: {
+        wides: ballRecord.extrasWides,
+        noBalls: ballRecord.extrasNoBalls,
+      },
+      isLegalDelivery: ballRecord.isLegalDelivery,
+      eventType: ballRecord.eventType,
+      commentary: ballRecord.commentary,
+      createdAt: ballRecord.createdAt.toISOString(),
+    };
+    return { delivery, matchInnings: match.currentInnings };
+  }).then(async (result) => {
+    ballSimulatorEvents.emit("ball", result.delivery);
+    void generateBallCommentary({
+      ...result.delivery,
+      extrasWides: result.delivery.extras.wides,
+      extrasNoBalls: result.delivery.extras.noBalls,
+    }).then(async (commentary) => {
+      await prisma.ball.updateMany({
+        where: { matchId: result.delivery.matchId, seq: result.delivery.seq, commentaryGenerated: false },
+        data: { commentary, commentaryGenerated: true },
+      });
+      ballSimulatorEvents.emit("commentary", { ...result.delivery, commentary });
+    }).catch((error) => console.error("AI commentary failed:", error));
+    return result.delivery;
+  });
+}
+
+export async function getMatchBallsAfter(matchId, since = 0) {
+  const balls = await prisma.ball.findMany({
+    where: { matchId, seq: { gt: since } },
+    orderBy: { seq: "asc" },
+  });
+  return balls.map((ball) => ({
+    matchId: ball.matchId,
+    seq: ball.seq,
+    innings: ball.innings,
+    over: ball.over,
+    ball: ball.ball,
+    runs: ball.runs,
+    wickets: ball.wickets,
+    extras: { wides: ball.extrasWides, noBalls: ball.extrasNoBalls },
+    isLegalDelivery: ball.isLegalDelivery,
+    eventType: ball.eventType,
+    commentary: ball.commentary,
+    createdAt: ball.createdAt.toISOString(),
+  }));
 }
 
 export function startBallSimulator() {
-  if (simulatorInterval) {
-    return;
-  }
-
-  const match = getDemoMatchById(DEMO_MATCH_ID);
-  if (!match) {
-    throw new Error(`Cannot start simulator: match "${DEMO_MATCH_ID}" was not found`);
-  }
-  if (match.status !== "live") {
-    return;
-  }
-
-  if (legalDeliveries === null) {
-    legalDeliveries = getLegalDeliveryCount(match.homeOvers);
-  }
-
+  if (simulatorInterval) return;
   simulatorInterval = setInterval(() => {
-    try {
-      simulateDelivery();
-    } catch (error) {
-      console.error("Ball simulator stopped after an error:", error);
-      stopBallSimulator();
-    }
+    simulateOneDelivery().catch((error) => {
+      console.error("Ball simulator delivery failed; keeping simulator alive:", error);
+    });
   }, DELIVERY_INTERVAL_MS);
+  simulatorInterval.unref();
+  void simulateOneDelivery().catch((error) => console.error("Initial delivery failed:", error));
 }
 
 export function stopBallSimulator() {
@@ -220,10 +217,4 @@ export function stopBallSimulator() {
     clearInterval(simulatorInterval);
     simulatorInterval = null;
   }
-}
-
-export function getMatchBallsAfter(matchId, since = 0) {
-  return ballHistory.filter(
-    (delivery) => delivery.matchId === matchId && delivery.seq > since,
-  );
 }

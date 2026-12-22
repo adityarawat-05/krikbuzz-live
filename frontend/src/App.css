@@ -818,6 +818,99 @@
   color: var(--green);
 }
 
+.auth-user-button {
+  border: 0;
+  cursor: pointer;
+}
+
+.auth-overlay {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(4, 8, 5, 0.82);
+  backdrop-filter: blur(8px);
+}
+
+.auth-panel {
+  position: relative;
+  width: min(380px, 100%);
+  display: grid;
+  gap: 12px;
+  padding: 28px;
+}
+
+.auth-panel label {
+  display: grid;
+  gap: 6px;
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+.auth-panel input {
+  height: 42px;
+  border: 1px solid #303931;
+  border-radius: 6px;
+  background: #111711;
+  color: var(--white);
+  padding: 0 12px;
+}
+
+.auth-close {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--subtle);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.auth-submit,
+.prediction-submit {
+  min-height: 40px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--green);
+  color: #11170b;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.prediction-submit {
+  width: 100%;
+  margin-top: 10px;
+  min-height: 36px;
+}
+
+.auth-submit:disabled,
+.prediction-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.auth-switch {
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  cursor: pointer;
+}
+
+.form-error {
+  color: #ff8d82;
+  font-size: 12px;
+}
+
+.ask-answer {
+  margin-top: 12px;
+  color: #d8dfd4;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .prediction-option:focus-visible,
 .ask-form button:focus-visible,
 .chat-composer button:focus-visible {

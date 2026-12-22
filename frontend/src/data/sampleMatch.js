@@ -1,5 +1,5 @@
 // Sample-only content for dashboard sections not yet connected to the backend.
-export const predictions = ['0–5', '6–10', '11+']
+export const predictions = ['0-5', '6-10', '11+']
 export const predictionOver = 18
 
 export const leaderboard = [

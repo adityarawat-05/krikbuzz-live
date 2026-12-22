@@ -8,6 +8,8 @@ import {
 } from './data/sampleMatch.js'
 import './App.css'
 
+const API_BASE = 'http://localhost:5001'
+
 function CricketMark() {
   return (
     <span className="brand-mark" aria-hidden="true">
@@ -20,7 +22,7 @@ function CricketMark() {
   )
 }
 
-function Header({ apiStatus }) {
+function Header({ apiStatus, user, onOpenAuth, onLogout }) {
   const links = [
     ['Live', '#live'],
     ['Predictions', '#predictions'],
@@ -45,7 +47,15 @@ function Header({ apiStatus }) {
       <div className="header-profile">
         <span className="status-indicator" />
         <span>Match centre</span>
-        <span className="profile-avatar">K</span>
+        {user ? (
+          <button className="profile-avatar auth-user-button" type="button" onClick={onLogout} title="Log out">
+            {user.name.slice(0, 1).toUpperCase()}
+          </button>
+        ) : (
+          <button className="profile-avatar auth-user-button" type="button" onClick={onOpenAuth} aria-label="Sign up or log in">
+            +
+          </button>
+        )}
         <span className={`api-status ${apiStatus}`} role="status" aria-live="polite">
           <span className="api-status-dot" />
           {apiStatus === 'connected'
@@ -139,6 +149,61 @@ function getDeliveryKind(eventType) {
   if (eventType === 'wicket') return 'wicket'
   if (eventType === 'wide' || eventType === 'no-ball') return 'extra'
   return 'single'
+}
+
+function AuthPanel({ open, onClose, onAuthenticated }) {
+  const [mode, setMode] = useState('login')
+  const [form, setForm] = useState({ name: '', email: '', password: '' })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  if (!open) return null
+
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const body = mode === 'signup'
+        ? form
+        : { email: form.email, password: form.password }
+      const response = await fetch(`${API_BASE}/api/auth/${mode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message || 'Authentication failed')
+      localStorage.setItem('krikbuzz_token', data.token)
+      localStorage.setItem('krikbuzz_user', JSON.stringify(data.user))
+      onAuthenticated(data.user)
+      onClose()
+    } catch (authError) {
+      setError(authError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <form className="card auth-panel" onSubmit={submit}>
+        <button className="auth-close" type="button" onClick={onClose} aria-label="Close">×</button>
+        <p className="eyebrow">KRIKBUZZ LIVE ACCOUNT</p>
+        <h2 id="auth-title">{mode === 'login' ? 'Welcome back' : 'Join the fan zone'}</h2>
+        {mode === 'signup' && (
+          <label>Name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label>
+        )}
+        <label>Email<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /></label>
+        <label>Password<input type="password" minLength={8} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required /></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="auth-submit" type="submit" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Sign up'}</button>
+        <button className="auth-switch" type="button" onClick={() => { setMode(mode === 'login' ? 'signup' : 'login'); setError('') }}>
+          {mode === 'login' ? 'Create an account' : 'Already have an account? Log in'}
+        </button>
+      </form>
+    </div>
+  )
 }
 
 function FeaturedMatch({ match, matchesStatus }) {
@@ -350,8 +415,41 @@ function CommentaryPanel() {
   )
 }
 
-function PredictionCard() {
+function PredictionCard({ user, onOpenAuth, match }) {
   const [selected, setSelected] = useState(null)
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submitPrediction() {
+    if (!selected) return
+    if (!user) {
+      onOpenAuth()
+      return
+    }
+    setBusy(true)
+    setStatus('')
+    try {
+      const response = await fetch(`${API_BASE}/api/matches/demo/predictions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('krikbuzz_token')}`,
+        },
+        body: JSON.stringify({
+          innings: match?.currentInnings || 1,
+          over: match ? Number(String(match.homeOvers).split('.')[0]) + 1 : 18,
+          bucket: selected,
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message || 'Could not submit prediction')
+      setStatus('Prediction submitted.')
+    } catch (error) {
+      setStatus(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <section className="card prediction-card" id="predictions" aria-labelledby="prediction-title">
@@ -375,14 +473,29 @@ function PredictionCard() {
           </button>
         ))}
       </div>
-      <p className="demo-note">
-        {selected ? `Demo pick: ${selected} runs. Nothing has been submitted.` : 'Tap a range to preview your pick. No prediction is submitted.'}
-      </p>
+      <button className="prediction-submit" type="button" onClick={submitPrediction} disabled={!selected || busy}>
+        {busy ? 'Submitting…' : 'Submit prediction'}
+      </button>
+      <p className="demo-note">{status || (selected ? `Selected: ${selected} runs.` : 'Tap a range, then submit before the over starts.')}</p>
     </section>
   )
 }
 
 function Leaderboard() {
+  const [rows, setRows] = useState([])
+  const [status, setStatus] = useState('loading')
+  useEffect(() => {
+    let active = true
+    fetch(`${API_BASE}/api/matches/demo/leaderboard`)
+      .then((response) => response.json())
+      .then((data) => {
+        if (!active) return
+        setRows(data.leaderboard || [])
+        setStatus('success')
+      })
+      .catch(() => { if (active) setStatus('error') })
+    return () => { active = false }
+  }, [])
   return (
     <section className="card leaderboard-card" id="leaderboard" aria-labelledby="leaderboard-title">
       <SectionTitle
@@ -392,21 +505,58 @@ function Leaderboard() {
         action={<span className="period-select">THIS MATCH <span aria-hidden="true">⌄</span></span>}
       />
       <div className="leaderboard-list">
-        {leaderboard.map((user, index) => (
-          <div className="leader-row" key={user.name}>
-            <span className={`leader-rank ${index === 0 ? 'top-rank' : ''}`}>{String(index + 1).padStart(2, '0')}</span>
-            <span className={`leader-avatar avatar-${index + 1}`}>{user.initials}</span>
-            <span className="leader-name">{user.name}{user.you && <span className="you-tag">YOU</span>}</span>
-            <span className="leader-points">{user.points.toLocaleString()} <small>pts</small></span>
+        {status === 'loading' && <p className="preview-note">Loading leaderboard…</p>}
+        {status === 'error' && <p className="preview-note" role="alert">Could not load leaderboard.</p>}
+        {status === 'success' && rows.length === 0 && <p className="preview-note">No scored predictions yet.</p>}
+        {rows.map((entry, index) => (
+          <div className="leader-row" key={entry.user.id}>
+            <span className={`leader-rank ${index === 0 ? 'top-rank' : ''}`}>{String(entry.rank).padStart(2, '0')}</span>
+            <span className={`leader-avatar avatar-${index % 3 + 1}`}>{entry.user.name.slice(0, 2).toUpperCase()}</span>
+            <span className="leader-name">{entry.user.name}</span>
+            <span className="leader-points">{entry.totalPoints} <small>pts</small></span>
           </div>
         ))}
       </div>
-      <p className="leaderboard-note">Sample leaderboard · points are for display only</p>
     </section>
   )
 }
 
-function FanChat() {
+function FanChat({ user, onOpenAuth }) {
+  const [messages, setMessages] = useState([])
+  const [text, setText] = useState('')
+  const [status, setStatus] = useState('')
+  useEffect(() => {
+    const socket = new WebSocket('ws://localhost:5001/ws?matchId=demo&since=0')
+    socket.onmessage = (event) => {
+      try {
+        const message = JSON.parse(event.data)
+        if (message.type === 'chat') {
+          setMessages((current) => [message.data, ...current].slice(0, 30))
+        }
+      } catch {}
+    }
+    return () => socket.close()
+  }, [])
+  async function submit(event) {
+    event.preventDefault()
+    if (!user) { onOpenAuth(); return }
+    setStatus('')
+    try {
+      const response = await fetch(`${API_BASE}/api/matches/demo/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('krikbuzz_token')}`,
+        },
+        body: JSON.stringify({ text }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message || 'Could not send message')
+      setText('')
+    } catch (error) {
+      setStatus(error.message)
+    }
+  }
   return (
     <section className="card chat-card" id="chat" aria-labelledby="chat-title">
       <SectionTitle
@@ -416,27 +566,50 @@ function FanChat() {
         action={<span className="online-count"><span /> {sampleOnlineFans} here</span>}
       />
       <div className="chat-messages">
-        {sampleChat.map((message) => (
-          <article className="chat-message" key={`${message.name}-${message.time}`}>
-            <span className={`chat-avatar ${message.color}`}>{message.initials}</span>
+        {messages.length === 0 && <p className="preview-note">No new chat messages yet.</p>}
+        {messages.map((message) => (
+          <article className="chat-message" key={message.id}>
+            <span className="chat-avatar chat-blue">{message.user.name.slice(0, 2).toUpperCase()}</span>
             <div className="chat-bubble">
-              <div className="chat-meta"><strong>{message.name}</strong><span>{message.time}</span></div>
+              <div className="chat-meta"><strong>{message.user.name}</strong><span>now</span></div>
               <p>{message.text}</p>
             </div>
           </article>
         ))}
       </div>
-      <form className="chat-composer" onSubmit={(event) => event.preventDefault()}>
+      <form className="chat-composer" onSubmit={submit}>
         <label className="visually-hidden" htmlFor="chat-input">Write a fan chat message</label>
-        <input id="chat-input" placeholder="Say something about the match…" />
-        <button type="submit" aria-label="Send message" disabled>↑</button>
+        <input id="chat-input" value={text} onChange={(event) => setText(event.target.value)} placeholder="Say something about the match…" maxLength={500} />
+        <button type="submit" aria-label="Send message" disabled={!text.trim()}>↑</button>
       </form>
-      <p className="preview-note">Chat preview · sending is not enabled</p>
+      {status && <p className="preview-note" role="alert">{status}</p>}
     </section>
   )
 }
 
 function AskMatch() {
+  const [question, setQuestion] = useState('')
+  const [answer, setAnswer] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setAnswer('')
+    try {
+      const response = await fetch(`${API_BASE}/api/matches/demo/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.message || 'Could not answer question')
+      setAnswer(data.answer)
+    } catch (error) {
+      setAnswer(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <section className="ask-card" aria-labelledby="ask-title">
       <div className="ask-heading">
@@ -444,13 +617,13 @@ function AskMatch() {
         <span className="eyebrow">CURIOUS ABOUT THE GAME?</span>
       </div>
       <h2 id="ask-title">Ask the match.</h2>
-      <p>Get the moment behind the numbers. Match insights are coming soon.</p>
-      <form className="ask-form" onSubmit={(event) => event.preventDefault()}>
+      <p>Get grounded insights from verified match data.</p>
+      <form className="ask-form" onSubmit={submit}>
         <label className="visually-hidden" htmlFor="ask-input">Ask a question about the match</label>
-        <input id="ask-input" placeholder="Why did India choose to bat…?" />
-        <button type="submit" disabled>Ask <span aria-hidden="true">↗</span></button>
+        <input id="ask-input" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What is the current score?" maxLength={1000} />
+        <button type="submit" disabled={!question.trim() || busy}>{busy ? 'Asking…' : <>Ask <span aria-hidden="true">↗</span></>}</button>
       </form>
-      <span className="preview-note">PREVIEW MODE · AI INSIGHTS COMING SOON</span>
+      {answer && <p className="ask-answer" role="status">{answer}</p>}
     </section>
   )
 }
@@ -459,6 +632,10 @@ function App() {
   const [apiStatus, setApiStatus] = useState('connecting')
   const [featuredMatch, setFeaturedMatch] = useState(null)
   const [matchesStatus, setMatchesStatus] = useState('loading')
+  const [authOpen, setAuthOpen] = useState(false)
+  const [user, setUser] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('krikbuzz_user') || 'null') } catch { return null }
+  })
 
   useEffect(() => {
     let isActive = true
@@ -524,15 +701,27 @@ function App() {
     }
 
     loadMatches()
+    const refreshTimer = window.setInterval(loadMatches, 3000)
 
     return () => {
       isActive = false
+      window.clearInterval(refreshTimer)
     }
   }, [])
 
   return (
     <div className="app-shell" id="top">
-      <Header apiStatus={apiStatus} />
+      <Header
+        apiStatus={apiStatus}
+        user={user}
+        onOpenAuth={() => setAuthOpen(true)}
+        onLogout={() => {
+          localStorage.removeItem('krikbuzz_token')
+          localStorage.removeItem('krikbuzz_user')
+          setUser(null)
+        }}
+      />
+      <AuthPanel open={authOpen} onClose={() => setAuthOpen(false)} onAuthenticated={setUser} />
       <main className="dashboard">
         <div className="welcome-row">
           <div>
@@ -548,9 +737,9 @@ function App() {
           </div>
           <aside className="side-column" aria-label="Match extras">
             <AskMatch />
-            <PredictionCard />
+            <PredictionCard user={user} onOpenAuth={() => setAuthOpen(true)} match={featuredMatch} />
             <Leaderboard />
-            <FanChat />
+            <FanChat user={user} onOpenAuth={() => setAuthOpen(true)} />
           </aside>
         </div>
         <footer className="page-footer">
