@@ -3,8 +3,7 @@ import {
   predictions,
 } from './data/sampleMatch.js'
 import './App.css'
-
-const API_BASE = 'http://localhost:5001'
+import { API_BASE, WS_BASE } from './config.js'
 
 function CricketMark() {
   return (
@@ -328,7 +327,7 @@ function CommentaryPanel() {
       setConnectionStatus(hasAttemptedConnection ? 'reconnecting' : 'connecting')
       hasAttemptedConnection = true
       socket = new WebSocket(
-        `ws://localhost:5001/ws?matchId=demo&since=${lastSequence.current}`,
+        `${WS_BASE}/ws?matchId=demo&since=${lastSequence.current}`,
       )
 
       socket.onopen = () => {
@@ -598,7 +597,7 @@ function FanChat({ user, onOpenAuth }) {
     function connect() {
       if (!active) return
       setConnectionStatus('connecting')
-      socket = new WebSocket('ws://localhost:5001/ws?matchId=demo&since=0')
+      socket = new WebSocket(`${WS_BASE}/ws?matchId=demo&since=0`)
       socket.onopen = () => { if (active) setConnectionStatus('live') }
       socket.onmessage = (event) => {
         try {
@@ -740,7 +739,7 @@ function App() {
 
     async function checkApiHealth() {
       try {
-        const response = await fetch('http://localhost:5001/api/health')
+        const response = await fetch(`${API_BASE}/api/health`)
 
         if (!response.ok) {
           throw new Error(`Health check failed with status ${response.status}`)
@@ -774,7 +773,7 @@ function App() {
 
     async function loadMatches() {
       try {
-        const response = await fetch('http://localhost:5001/api/matches')
+        const response = await fetch(`${API_BASE}/api/matches`)
 
         if (!response.ok) {
           throw new Error(`Matches request failed with status ${response.status}`)

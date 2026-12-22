@@ -19,7 +19,19 @@ const PORT = process.env.PORT || 5001;
 
 app.use(
   cors({
-    origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
+    origin: (origin, callback) => {
+      const configuredOrigins = (process.env.FRONTEND_URLS || process.env.FRONTEND_URL || "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean);
+      const localOrigins = ["http://localhost:5173", "http://127.0.0.1:5173"];
+      const allowedOrigins = new Set([...localOrigins, ...configuredOrigins]);
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error("Origin is not allowed by CORS"));
+      }
+    },
   }),
 );
 app.use(express.json());
